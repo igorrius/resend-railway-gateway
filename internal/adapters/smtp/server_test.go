@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"net"
+	"net/smtp"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -179,5 +182,41 @@ func TestIntegration_AuthenticatedSendSucceeds(t *testing.T) {
 	}
 	if err := w.Close(); err != nil {
 		t.Fatalf("data close: %v", err)
+	}
+}
+
+type captureSender struct{ got chan domain.Email }
+
+func (c captureSender) Send(_ context.Context, e domain.Email) (domain.SendResult, error) {
+	c.got <- e
+	return domain.SendResult{ID: "id"}, nil
+}
+
+// A real client lists every recipient in RCPT TO and omits the hidden one from
+// the headers; it must reach the provider as Bcc only.
+func TestIntegration_BccStaysHidden(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sender := captureSender{got: make(chan domain.Email, 1)}
+	srv := NewServer(l.Addr().String(), app.NewService(sender, nopLogger{}, time.Second), Options{})
+	go func() { _ = srv.Serve(l) }()
+	defer srv.Close()
+
+	msg := "From: s@x.com\r\nTo: to@x.com\r\nCc: cc@x.com\r\nSubject: s\r\n\r\nhi\r\n"
+	rcpts := []string{"to@x.com", "cc@x.com", "hidden@x.com"}
+	if err := smtp.SendMail(l.Addr().String(), nil, "s@x.com", rcpts, []byte(msg)); err != nil {
+		t.Fatal(err)
+	}
+
+	e := <-sender.got
+	if !slices.Equal(e.To, rcpts[:1]) || !slices.Equal(e.Cc, rcpts[1:2]) || !slices.Equal(e.Bcc, rcpts[2:]) {
+		t.Errorf("To=%v Cc=%v Bcc=%v", e.To, e.Cc, e.Bcc)
+	}
+	for k, v := range e.Headers {
+		if strings.Contains(v, "hidden@x.com") {
+			t.Errorf("header %s reveals the hidden recipient: %q", k, v)
+		}
 	}
 }

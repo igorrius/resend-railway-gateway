@@ -9,6 +9,7 @@ import (
 	"mime"
 	"mime/multipart"
 	"mime/quotedprintable"
+	"net/mail"
 	"net/textproto"
 	"strings"
 
@@ -200,8 +201,7 @@ func ParseMIMEMessage(from string, rcpts []string, raw []byte) domain.Email {
 	subject := ""
 	textBody := ""
 	htmlBody := ""
-	var cc []string
-	var bcc []string
+	var toHeader, ccHeader []string
 	replyTo := ""
 	attachments := make([]domain.Attachment, 0, 4)
 
@@ -209,18 +209,16 @@ func ParseMIMEMessage(from string, rcpts []string, raw []byte) domain.Email {
 	hdr, _ := mr.ReadMIMEHeader()
 	if hdr != nil {
 		for k, v := range hdr {
-			if len(v) == 0 {
+			// A Bcc header must never be forwarded: it would reveal the hidden
+			// recipients. They are delivered to via the envelope instead.
+			if len(v) == 0 || k == "Bcc" {
 				continue
 			}
 			headers[k] = v[0]
 		}
 		subject = hdr.Get("Subject")
-		if v := hdr.Get("Cc"); v != "" {
-			cc = splitAddrs(v)
-		}
-		if v := hdr.Get("Bcc"); v != "" {
-			bcc = splitAddrs(v)
-		}
+		toHeader = hdr.Values("To")
+		ccHeader = hdr.Values("Cc")
 		if v := hdr.Get("Reply-To"); v != "" {
 			replyTo = v
 		}
@@ -265,7 +263,8 @@ func ParseMIMEMessage(from string, rcpts []string, raw []byte) domain.Email {
 			}
 		}
 	}
-	email, _ := domain.NewEmail(from, append([]string(nil), rcpts...), subject, textBody, htmlBody, headers)
+	to, cc, bcc := classifyRecipients(from, rcpts, toHeader, ccHeader)
+	email, _ := domain.NewEmail(from, to, subject, textBody, htmlBody, headers)
 	email.Cc = cc
 	email.Bcc = bcc
 	email.ReplyTo = replyTo
@@ -356,13 +355,66 @@ func parseMultipartBody(bodyData []byte, boundary string, attachments []domain.A
 	return textBody, htmlBody, attachments
 }
 
-func splitAddrs(s string) []string {
-	parts := strings.Split(s, ",")
-	out := make([]string, 0, len(parts))
-	for _, p := range parts {
-		p = strings.TrimSpace(p)
-		if p != "" {
-			out = append(out, p)
+// classifyRecipients splits the envelope recipients (RCPT TO) into To, Cc and
+// Bcc. The envelope alone decides who receives the message; the headers only
+// tell which recipients are visible. A recipient that neither header mentions
+// was hidden by the client and becomes Bcc.
+//
+// Resend requires a non-empty To, so when no To recipient is in the envelope:
+//   - Cc recipients are moved to To (they are visible anyway);
+//   - a single hidden recipient becomes To, as there is nobody to hide it from;
+//   - several hidden recipients stay in Bcc and To is set to the sender.
+func classifyRecipients(from string, rcpts, toHeader, ccHeader []string) (to, cc, bcc []string) {
+	inTo, inCc := headerAddresses(toHeader), headerAddresses(ccHeader)
+	seen := make(map[string]bool, len(rcpts))
+	for _, r := range rcpts {
+		r = strings.TrimSpace(r)
+		key := strings.ToLower(r)
+		if r == "" || seen[key] {
+			continue
+		}
+		seen[key] = true
+		switch {
+		case inTo[key]:
+			to = append(to, r)
+		case inCc[key]:
+			cc = append(cc, r)
+		default:
+			bcc = append(bcc, r)
+		}
+	}
+
+	if len(to) == 0 {
+		switch {
+		case len(cc) > 0:
+			to, cc = cc, nil
+		case len(bcc) == 1:
+			to, bcc = bcc, nil
+		case len(bcc) > 1:
+			to = []string{from}
+		}
+	}
+	return to, cc, bcc
+}
+
+// headerAddresses returns the lower-cased bare addresses found in the values of
+// an address header. An address it cannot recognize is left out, which makes
+// that recipient hidden rather than exposed.
+func headerAddresses(values []string) map[string]bool {
+	out := map[string]bool{}
+	for _, v := range values {
+		if list, err := mail.ParseAddressList(v); err == nil {
+			for _, a := range list {
+				out[strings.ToLower(a.Address)] = true
+			}
+			continue
+		}
+		// One malformed entry fails the whole list, so take entries one by one.
+		for _, item := range strings.Split(v, ",") {
+			if i := strings.LastIndex(item, "<"); i >= 0 {
+				item, _, _ = strings.Cut(item[i+1:], ">")
+			}
+			out[strings.ToLower(strings.TrimSpace(item))] = true
 		}
 	}
 	return out
