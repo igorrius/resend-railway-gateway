@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/igorrius/resend-railway-gateway/internal/domain"
-	resendgo "github.com/resend/resend-go/v2"
+	resendgo "github.com/resend/resend-go/v4"
 )
 
 // Client implements the Resend API email sender adapter.
