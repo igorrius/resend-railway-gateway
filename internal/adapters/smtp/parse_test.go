@@ -1,6 +1,7 @@
 package smtp
 
 import (
+	"slices"
 	"testing"
 )
 
@@ -124,6 +125,7 @@ Hello=20World!
 func TestParseMIMEMessage_WithCCAndBCC(t *testing.T) {
 	raw := []byte(`Subject: Test
 From: sender@example.com
+To: recipient@example.com
 Cc: cc@example.com
 Bcc: bcc@example.com
 Reply-To: reply@example.com
@@ -131,26 +133,82 @@ Reply-To: reply@example.com
 Body text
 `)
 
-	email := ParseMIMEMessage("sender@example.com", []string{"recipient@example.com"}, raw)
+	email := ParseMIMEMessage("sender@example.com",
+		[]string{"recipient@example.com", "cc@example.com", "bcc@example.com"}, raw)
 
-	if len(email.Cc) != 1 || email.Cc[0] != "cc@example.com" {
-		t.Errorf("expected CC 'cc@example.com', got %v", email.Cc)
+	if !slices.Equal(email.To, []string{"recipient@example.com"}) {
+		t.Errorf("To = %v", email.To)
 	}
-	if len(email.Bcc) != 1 || email.Bcc[0] != "bcc@example.com" {
-		t.Errorf("expected BCC 'bcc@example.com', got %v", email.Bcc)
+	if !slices.Equal(email.Cc, []string{"cc@example.com"}) {
+		t.Errorf("Cc = %v", email.Cc)
+	}
+	if !slices.Equal(email.Bcc, []string{"bcc@example.com"}) {
+		t.Errorf("Bcc = %v", email.Bcc)
+	}
+	if v, ok := email.Headers["Bcc"]; ok {
+		t.Errorf("Bcc header must not be forwarded, got %q", v)
 	}
 	if email.ReplyTo != "reply@example.com" {
 		t.Errorf("expected Reply-To 'reply@example.com', got '%s'", email.ReplyTo)
 	}
 }
 
-func TestParseMIMEMessage_MultipleRecipients(t *testing.T) {
-	raw := []byte("Subject: Test\nFrom: sender@example.com\n\nBody")
-
-	email := ParseMIMEMessage("sender@example.com", []string{"r1@example.com", "r2@example.com"}, raw)
-
-	if len(email.To) != 2 {
-		t.Errorf("expected 2 recipients, got %d", len(email.To))
+func TestClassifyRecipients(t *testing.T) {
+	const from = "sender@x.com"
+	tests := []struct {
+		name                      string
+		rcpts, toHeader, ccHeader []string
+		to, cc, bcc               []string
+	}{
+		{
+			name:  "hidden recipient goes to Bcc",
+			rcpts: []string{"to@x.com", "cc@x.com", "hidden@x.com"}, toHeader: []string{"to@x.com"}, ccHeader: []string{"cc@x.com"},
+			to: []string{"to@x.com"}, cc: []string{"cc@x.com"}, bcc: []string{"hidden@x.com"},
+		},
+		{
+			name:  "display names, quoted commas and case",
+			rcpts: []string{"john@x.com", "anna@x.com"}, toHeader: []string{`"Doe, John" <John@X.com>, =?utf-8?q?=D0=90?= <anna@x.com>`},
+			to: []string{"john@x.com", "anna@x.com"},
+		},
+		{
+			name:  "malformed entry does not affect the others",
+			rcpts: []string{"a@x.com", "b@x.com", "hidden@x.com"}, toHeader: []string{"a@x.com, broken@@, B <b@x.com>"},
+			to: []string{"a@x.com", "b@x.com"}, bcc: []string{"hidden@x.com"},
+		},
+		{
+			name:  "header address outside the envelope is not a recipient",
+			rcpts: []string{"a@x.com"}, toHeader: []string{"a@x.com, other@x.com"}, ccHeader: []string{"third@x.com"},
+			to: []string{"a@x.com"},
+		},
+		{
+			name:  "duplicates are sent once",
+			rcpts: []string{"a@x.com", "A@x.com"}, toHeader: []string{"a@x.com"}, ccHeader: []string{"a@x.com"},
+			to: []string{"a@x.com"},
+		},
+		{
+			name:  "Cc is promoted when there is no To",
+			rcpts: []string{"cc@x.com", "hidden@x.com"}, ccHeader: []string{"cc@x.com"},
+			to: []string{"cc@x.com"}, bcc: []string{"hidden@x.com"},
+		},
+		{
+			name:  "single hidden recipient becomes To",
+			rcpts: []string{"hidden@x.com"}, toHeader: []string{"undisclosed-recipients:;"},
+			to: []string{"hidden@x.com"},
+		},
+		{
+			name:  "several hidden recipients stay hidden",
+			rcpts: []string{"h1@x.com", "h2@x.com"}, toHeader: []string{"undisclosed-recipients:;"},
+			to: []string{from}, bcc: []string{"h1@x.com", "h2@x.com"},
+		},
+		{name: "no recipients"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			to, cc, bcc := classifyRecipients(from, tt.rcpts, tt.toHeader, tt.ccHeader)
+			if !slices.Equal(to, tt.to) || !slices.Equal(cc, tt.cc) || !slices.Equal(bcc, tt.bcc) {
+				t.Errorf("got  To=%v Cc=%v Bcc=%v\nwant To=%v Cc=%v Bcc=%v", to, cc, bcc, tt.to, tt.cc, tt.bcc)
+			}
+		})
 	}
 }
 

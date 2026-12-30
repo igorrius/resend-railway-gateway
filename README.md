@@ -67,7 +67,11 @@ If a required variable is missing, the service logs the reason and exits.
 ## Behavior
 
 - **Messages:** plain text, HTML, multipart, attachments (including inline), CC,
-  Reply-To and custom headers.
+  BCC, Reply-To and custom headers.
+- **Recipients:** only SMTP recipients (`RCPT TO`) receive the message. Those not
+  listed in its `To` or `Cc` header are sent as BCC. If a message has several
+  hidden recipients and no visible one, `To` is set to the sender, because Resend
+  requires it, so the sender gets a copy.
 - **Sender:** taken from the SMTP envelope (`MAIL FROM`), not from the `From` header.
 - **Retries:** `429`, `5xx` and network errors are retried with exponential
   backoff, honoring `Retry-After`.
@@ -83,9 +87,6 @@ If a required variable is missing, the service logs the reason and exits.
 
 ### Known limitations
 
-- **BCC is not private.** Every SMTP recipient is passed to Resend as `To`, so
-  BCC addresses are visible to the other recipients. Do not use BCC through the
-  gateway.
 - Each message is held in memory in full, and there is no size limit on the SMTP side.
 - There is no TLS on the SMTP listener.
 

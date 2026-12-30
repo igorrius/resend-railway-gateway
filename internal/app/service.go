@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 
@@ -34,7 +35,7 @@ func (s *Service) HandleEmail(email domain.Email) error {
 	if err := email.Validate(); err != nil {
 		s.logger.Error("validation_failed", map[string]any{
 			"from":       email.From,
-			"to_domains": recipientDomains(email.To),
+			"to_domains": recipientDomains(slices.Concat(email.To, email.Cc, email.Bcc)),
 			"error":      err.Error(),
 		})
 		return err
@@ -53,7 +54,7 @@ func (s *Service) HandleEmail(email domain.Email) error {
 	fields := map[string]any{
 		"message_id": messageID(email),
 		"from":       email.From,
-		"to_domains": recipientDomains(email.To),
+		"to_domains": recipientDomains(slices.Concat(email.To, email.Cc, email.Bcc)),
 		"resend_id":  res.ID,
 		"latency_ms": latency.Milliseconds(),
 	}
