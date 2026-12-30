@@ -107,7 +107,7 @@ internal/logging          # slog setup
 ## Development
 
 ### Prerequisites
-- Go 1.25 or later
+- Go 1.27 or later
 - A Resend API key ([get one here](https://resend.com))
 
 ### Quick Start
@@ -149,6 +149,7 @@ go tool cover -html=coverage.out
 - `make build` - Build the binary
 - `make test` - Run tests with race detection
 - `make bench` - Run benchmarks
+- `make vuln` - Check for known vulnerabilities (govulncheck)
 - `make lint` - Run golangci-lint
 - `make run` - Run the gateway locally
 - `make clean` - Remove build artifacts
@@ -403,6 +404,21 @@ docker run -p 2525:2525 ...
 - Efficient MIME parsing without full message buffering
 - Configurable timeout for Resend API calls
 - Micro-benchmark: ~10k messages/second on modern hardware
+
+## Keeping it up to date
+
+- **Dependabot** checks Go modules, the Docker base image (which pins the Go
+  toolchain) and GitHub Actions weekly and opens pull requests. Security fixes
+  get their own pull request as soon as an advisory is published.
+- **CI** builds and tests with the exact Go version from the `Dockerfile`, runs
+  `govulncheck`, builds the image and checks its health endpoint, so a green
+  pull request is safe to merge.
+- **The weekly Maintenance workflow** re-runs `govulncheck` against `main` and
+  looks for new major versions of the Go modules (`/v4` → `/v5`), which
+  Dependabot does not propose. It reports what it finds in a single issue.
+- **Railway** builds from `main`: new template deployments use the latest commit,
+  and existing ones are offered the update in their Railway project. The template
+  itself only needs editing when environment variables change.
 
 ## Contributing
 

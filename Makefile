@@ -1,7 +1,7 @@
 BINARY := resend-railway-gateway
 PKG := ./...
 
-.PHONY: all build test bench lint run clean
+.PHONY: all build test bench vuln lint run clean
 
 all: build
 
@@ -14,6 +14,9 @@ test:
 
 bench:
 	go test -bench=. -benchmem $(PKG)
+
+vuln:
+	go run golang.org/x/vuln/cmd/govulncheck@latest $(PKG)
 
 lint:
 	golangci-lint run || true

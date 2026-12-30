@@ -64,7 +64,7 @@ func TestSend_MapsDomainEmailToRequest(t *testing.T) {
 		Text        string            `json:"text"`
 		Headers     map[string]string `json:"headers"`
 		Attachments []struct {
-			Content     []int  `json:"content"`
+			Content     []byte `json:"content"` // base64 on the wire
 			Filename    string `json:"filename"`
 			ContentType string `json:"content_type"`
 			ContentId   string `json:"content_id"`
@@ -131,8 +131,8 @@ func TestSend_MapsDomainEmailToRequest(t *testing.T) {
 	if att.Filename != "f.txt" || att.ContentType != "text/plain" || att.ContentId != "<cid1>" {
 		t.Errorf("attachment metadata mismatch: %+v", att)
 	}
-	if len(att.Content) != len("data") {
-		t.Errorf("attachment content length = %d, want 4", len(att.Content))
+	if string(att.Content) != "data" {
+		t.Errorf("attachment content = %q, want %q", att.Content, "data")
 	}
 }
 

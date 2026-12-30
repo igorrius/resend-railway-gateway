@@ -1,0 +1,75 @@
+name: Maintenance
+
+# Weekly reminder for what Dependabot does not cover: vulnerabilities that
+# affect main right now, and new major versions of Go modules.
+on:
+  schedule:
+    - cron: '23 7 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: maintenance
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Read Go version from Dockerfile
+        id: go
+        run: |
+          version=$(sed -nE 's/^FROM golang:([0-9.]+)-.*/\1/p' Dockerfile)
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ steps.go.outputs.version }}
+
+      - name: Collect findings
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@latest
+          : > report.md
+
+          # Exit code 3 means vulnerabilities were found; any other failure is a real error.
+          code=0
+          govulncheck ./... > vuln.txt 2>&1 || code=$?
+          cat vuln.txt
+          if [ "$code" -eq 3 ]; then
+            { echo '### Vulnerabilities affecting `main`'; echo '```'; cat vuln.txt; echo '```'; } >> report.md
+          elif [ "$code" -ne 0 ]; then
+            exit "$code"
+          fi
+
+          ./scripts/check-majors.sh > majors.txt
+          cat majors.txt
+          if [ -s majors.txt ]; then
+            { echo '### New major versions'; cat majors.txt; } >> report.md
+          fi
+
+      - name: Open, update or close the reminder issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          title='Maintenance: updates need attention'
+          number=$(gh api --paginate "repos/$GH_REPO/issues?state=open&per_page=100" |
+            jq -rs --arg t "$title" 'add | map(select(.title == $t and .user.login == "github-actions[bot]")) | .[0].number // empty')
+          if [ -s report.md ]; then
+            if [ -n "$number" ]; then
+              gh issue edit "$number" --body-file report.md
+            else
+              gh issue create --title "$title" --body-file report.md --assignee "$GITHUB_REPOSITORY_OWNER"
+            fi
+          elif [ -n "$number" ]; then
+            gh issue close "$number" --comment 'Nothing left to do: the latest check is clean.'
+          fi
